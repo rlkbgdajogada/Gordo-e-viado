@@ -1,0 +1,388 @@
+-- Hub - Braço Infinito (corrigido: persistência de invisíveis/fakes em respawn e entrada)
+-- LocalScript (colocar em PlayerGui ou executar via executor). Afeta todos exceto o LocalPlayer.
+
+local Players = game:GetService("Players")
+local UIS = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+
+local LP = Players.LocalPlayer
+
+-- ======= CONFIG =======
+local MIN_SIZE, MAX_SIZE = 1, 100
+local ArmWidth = 1
+local Invisible = false
+local excluded = {} -- excluded[name] = true
+
+-- ======= UI =======
+local gui = Instance.new("ScreenGui")
+gui.Name = "HubBracoInfinito"
+gui.ResetOnSpawn = false
+gui.Parent = LP:WaitForChild("PlayerGui")
+
+local Hub = Instance.new("Frame", gui)
+Hub.Name = "Hub"
+Hub.Size = UDim2.new(0, 420, 0, 260)
+Hub.Position = UDim2.new(0.5, -210, 0.5, -130)
+Hub.BackgroundColor3 = Color3.fromRGB(32,32,32)
+Hub.BorderSizePixel = 0
+Hub.Active = true
+Hub.Draggable = true
+Instance.new("UICorner", Hub).CornerRadius = UDim.new(0,14)
+
+local Title = Instance.new("TextLabel", Hub)
+Title.Size = UDim2.new(1,0,0,42)
+Title.Position = UDim2.new(0,0,0,0)
+Title.BackgroundColor3 = Color3.fromRGB(24,24,24)
+Title.Text = "des1lusao 🕊️"
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 20
+Title.TextColor3 = Color3.fromRGB(255,255,255)
+Instance.new("UICorner", Title).CornerRadius = UDim.new(0,14)
+
+local SliderBar = Instance.new("Frame", Hub)
+SliderBar.Name = "SliderBar"
+SliderBar.Size = UDim2.new(0.82,0,0,8)
+SliderBar.Position = UDim2.new(0.09,0,0.34,0)
+SliderBar.BackgroundColor3 = Color3.fromRGB(140,140,140)
+SliderBar.BorderSizePixel = 0
+Instance.new("UICorner", SliderBar).CornerRadius = UDim.new(1,0)
+
+local Knob = Instance.new("Frame", Hub) -- knob fica no topo do Hub (melhor toque)
+Knob.Name = "Knob"
+Knob.Size = UDim2.new(0,22,0,22)
+Knob.BackgroundColor3 = Color3.fromRGB(220,30,30)
+Knob.ZIndex = 3
+Instance.new("UICorner", Knob).CornerRadius = UDim.new(1,0)
+
+local ValueLabel = Instance.new("TextLabel", Hub)
+ValueLabel.BackgroundTransparency = 1
+ValueLabel.Position = UDim2.new(0,0,0.50,0)
+ValueLabel.Size = UDim2.new(1,0,0,28)
+ValueLabel.Font = Enum.Font.GothamBold
+ValueLabel.TextSize = 22
+ValueLabel.TextColor3 = Color3.fromRGB(255,255,255)
+ValueLabel.Text = tostring(ArmWidth)
+
+local InvisBox = Instance.new("TextButton", Hub)
+InvisBox.Size = UDim2.new(0,24,0,24)
+InvisBox.Position = UDim2.new(0.09,0,0.74,0)
+InvisBox.BackgroundColor3 = Color3.fromRGB(60,60,60)
+InvisBox.Text = ""
+InvisBox.Font = Enum.Font.GothamBold
+InvisBox.TextSize = 16
+Instance.new("UICorner", InvisBox).CornerRadius = UDim.new(0,6)
+
+local InvisText = Instance.new("TextLabel", Hub)
+InvisText.BackgroundTransparency = 1
+InvisText.Position = UDim2.new(0.15,0,0.74,0)
+InvisText.Size = UDim2.new(0.7,0,0,24)
+InvisText.Font = Enum.Font.Gotham
+InvisText.TextSize = 18
+InvisText.TextXAlignment = Enum.TextXAlignment.Left
+InvisText.TextColor3 = Color3.fromRGB(230,230,230)
+InvisText.Text = "invisível rs"
+
+local ExBtn = Instance.new("TextButton", Hub)
+ExBtn.Size = UDim2.new(0.82,0,0,28)
+ExBtn.Position = UDim2.new(0.09,0,0.86,0)
+ExBtn.BackgroundColor3 = Color3.fromRGB(50,50,50)
+ExBtn.Text = "tirar braçao"
+ExBtn.TextColor3 = Color3.fromRGB(255,255,255)
+ExBtn.Font = Enum.Font.Gotham
+ExBtn.TextSize = 16
+
+local ExList = Instance.new("Frame", Hub)
+ExList.Size = UDim2.new(0.82,0,0,110)
+ExList.Position = UDim2.new(0.09,0,1,6)
+ExList.BackgroundColor3 = Color3.fromRGB(25,25,25)
+ExList.Visible = false
+ExList.ClipsDescendants = true
+Instance.new("UIListLayout", ExList).Padding = UDim.new(0,4)
+
+-- ======= Arm utilities (R6 + R15) =======
+local R6 = {"Right Arm","Left Arm"}
+local R15 = {
+    "RightUpperArm","RightLowerArm","RightHand",
+    "LeftUpperArm","LeftLowerArm","LeftHand"
+}
+
+local function forEachArm(char, fn)
+    for _,n in ipairs(R6) do
+        local p = char:FindFirstChild(n)
+        if p and p:IsA("BasePart") then fn(p, n) end
+    end
+    for _,n in ipairs(R15) do
+        local p = char:FindFirstChild(n)
+        if p and p:IsA("BasePart") then fn(p, n) end
+    end
+end
+
+local function setArmWidth(char, width)
+    forEachArm(char, function(part)
+        if not part or not part:IsA("BasePart") then return end
+        part.CanCollide = false
+        part.Massless = true
+        -- manter Y (altura) e aumentar X/Z para "gordo"
+        part.Size = Vector3.new(width, part.Size.Y, width)
+    end)
+end
+
+local function clearFakes(char)
+    for _,n in ipairs(R6) do local f = char:FindFirstChild(n.."_Fake"); if f then f:Destroy() end end
+    for _,n in ipairs(R15) do local f = char:FindFirstChild(n.."_Fake"); if f then f:Destroy() end end
+end
+
+local function applyInvisibleToChar(char, state)
+    forEachArm(char, function(arm, name)
+        if not arm then return end
+        local fakeName = name .. "_Fake"
+        if state then
+            arm.Transparency = 1
+            if not char:FindFirstChild(fakeName) then
+                local fake = Instance.new("Part")
+                fake.Name = fakeName
+                fake.Size = Vector3.new(1, arm.Size.Y, 1)
+                fake.Color = arm.Color
+                fake.Material = arm.Material
+                fake.CanCollide = false
+                fake.Massless = true
+                fake.Parent = char
+                fake.CFrame = arm.CFrame
+
+                local weld = Instance.new("WeldConstraint")
+                weld.Part0 = fake
+                weld.Part1 = arm
+                weld.Parent = fake
+            end
+        else
+            arm.Transparency = 0
+            local fake = char:FindFirstChild(fakeName)
+            if fake then fake:Destroy() end
+        end
+    end)
+end
+
+local function resetToNormal(char)
+    if not char then return end
+    clearFakes(char)
+    forEachArm(char, function(arm)
+        if not arm then return end
+        arm.Transparency = 0
+        arm.CanCollide = false
+        arm.Massless = true
+        arm.Size = Vector3.new(1, arm.Size.Y, 1)
+    end)
+end
+
+local function shouldAffect(plr)
+    return plr ~= LP and not excluded[plr.Name]
+end
+
+local function applyToCharacter(char, owner)
+    if not char or not owner then return end
+    if not shouldAffect(owner) then
+        -- garante que player excluído esteja normal
+        resetToNormal(char)
+        return
+    end
+    setArmWidth(char, ArmWidth)
+    applyInvisibleToChar(char, Invisible)
+end
+
+local function applyToAll()
+    for _,plr in ipairs(Players:GetPlayers()) do
+        if plr.Character then
+            applyToCharacter(plr.Character, plr)
+        end
+    end
+end
+
+-- ======= Robust CharacterAdded handling for persistence =======
+local function waitForAnyArm(char, timeout)
+    timeout = timeout or 5
+    local t0 = tick()
+    while tick() - t0 < timeout do
+        for _,n in ipairs(R6) do if char:FindFirstChild(n) then return true end end
+        for _,n in ipairs(R15) do if char:FindFirstChild(n) then return true end end
+        task.wait(0.08)
+    end
+    return false
+end
+
+local function onCharacterAdded(plr, char)
+    if not plr or not char then return end
+
+    -- espera as partes aparecerem (R6/R15)
+    waitForAnyArm(char, 6)
+
+    -- aplica dependendo se está excluído ou não
+    if excluded[plr.Name] then
+        resetToNormal(char)
+    else
+        setArmWidth(char, ArmWidth)
+        applyInvisibleToChar(char, Invisible)
+    end
+
+    -- caso partes apareçam depois, reaplica automaticamente
+    local conn
+    conn = char.DescendantAdded:Connect(function(desc)
+        if not desc or not desc:IsA("BasePart") then return end
+        local name = desc.Name
+        for _,n in ipairs(R6) do
+            if name == n then
+                task.wait(0.08)
+                if excluded[plr.Name] then resetToNormal(char) else setArmWidth(char, ArmWidth); applyInvisibleToChar(char, Invisible) end
+                return
+            end
+        end
+        for _,n in ipairs(R15) do
+            if name == n then
+                task.wait(0.08)
+                if excluded[plr.Name] then resetToNormal(char) else setArmWidth(char, ArmWidth); applyInvisibleToChar(char, Invisible) end
+                return
+            end
+        end
+    end)
+
+    -- limpa o conn se personagem for removido
+    char.AncestryChanged:Connect(function(_, parent)
+        if not parent then
+            if conn then conn:Disconnect() end
+        end
+    end)
+end
+
+local function hookPlayer(plr)
+    if plr == LP then return end
+    plr.CharacterAdded:Connect(function(char)
+        task.wait(0.2)
+        onCharacterAdded(plr, char)
+    end)
+    if plr.Character then
+        task.defer(function() onCharacterAdded(plr, plr.Character) end)
+    end
+end
+
+for _,p in ipairs(Players:GetPlayers()) do hookPlayer(p) end
+Players.PlayerAdded:Connect(function(p)
+    hookPlayer(p)
+    -- atualiza lista se estiver aberta
+    if ExList.Visible then
+        -- rebuild se quiser (mantém interface responsiva)
+        ExBtn:Activate()
+        ExBtn:Activate()
+    end
+end)
+Players.PlayerRemoving:Connect(function(p) excluded[p.Name] = nil end)
+
+-- ======= Slider behavior (touch & mouse) =======
+local dragging = false
+local dragInput = nil
+
+local function ratioFromInput(input)
+    local x = input.Position.X
+    local r = (x - SliderBar.AbsolutePosition.X) / SliderBar.AbsoluteSize.X
+    return math.clamp(r, 0, 1)
+end
+
+local function setKnobFromRatio(r)
+    r = math.clamp(r, 0, 1)
+    local y = SliderBar.AbsolutePosition.Y - Hub.AbsolutePosition.Y + (SliderBar.AbsoluteSize.Y/2) - (Knob.AbsoluteSize.Y/2)
+    local x = SliderBar.AbsolutePosition.X - Hub.AbsolutePosition.X + r * SliderBar.AbsoluteSize.X - (Knob.AbsoluteSize.X/2)
+    Knob.Position = UDim2.new(0, x, 0, y)
+    ArmWidth = math.floor(MIN_SIZE + r*(MAX_SIZE - MIN_SIZE))
+    ValueLabel.Text = tostring(ArmWidth)
+    applyToAll()
+end
+
+local function beginDrag(input)
+    dragging = true
+    dragInput = input
+    Hub.Draggable = false
+    setKnobFromRatio(ratioFromInput(input))
+    input.Changed:Connect(function()
+        if input.UserInputState == Enum.UserInputState.End then
+            dragging = false
+            dragInput = nil
+            task.wait()
+            Hub.Draggable = true
+        end
+    end)
+end
+
+Knob.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        beginDrag(input)
+    end
+end)
+
+SliderBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        beginDrag(input)
+    end
+end)
+
+UIS.InputChanged:Connect(function(input)
+    if dragging and input == dragInput then
+        setKnobFromRatio(ratioFromInput(input))
+    end
+end)
+
+task.defer(function()
+    setKnobFromRatio((ArmWidth - MIN_SIZE)/(MAX_SIZE - MIN_SIZE))
+end)
+
+-- ======= Invis toggle =======
+local function refreshInvisUI() InvisBox.Text = Invisible and "ok" or "" end
+
+InvisBox.MouseButton1Click:Connect(function()
+    Invisible = not Invisible
+    refreshInvisUI()
+    applyToAll()
+end)
+refreshInvisUI()
+
+-- ======= Exclusion list UI =======
+local function rebuildExList()
+    ExList:ClearAllChildren()
+    local layout = Instance.new("UIListLayout", ExList)
+    layout.Padding = UDim.new(0,4)
+    layout.FillDirection = Enum.FillDirection.Vertical
+
+    for _,plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LP then
+            local row = Instance.new("TextButton")
+            row.Parent = ExList
+            row.Size = UDim2.new(1,0,0,24)
+            row.BackgroundColor3 = Color3.fromRGB(40,40,40)
+            row.TextColor3 = Color3.fromRGB(255,255,255)
+            row.Font = Enum.Font.Gotham
+            row.TextSize = 14
+            row.TextXAlignment = Enum.TextXAlignment.Left
+            row.AutoButtonColor = true
+
+            local checked = excluded[plr.Name] == true
+            row.Text = (checked and "✔  " or "") .. plr.Name
+
+            row.MouseButton1Click:Connect(function()
+                if excluded[plr.Name] then
+                    excluded[plr.Name] = nil
+                    row.Text = plr.Name
+                    if plr.Character then applyToCharacter(plr.Character, plr) end
+                else
+                    excluded[plr.Name] = true
+                    row.Text = "✔  " .. plr.Name
+                    if plr.Character then resetToNormal(plr.Character) end
+                end
+            end)
+        end
+    end
+end
+
+ExBtn.MouseButton1Click:Connect(function()
+    ExList.Visible = not ExList.Visible
+    if ExList.Visible then rebuildExList() end
+end)
+
+-- ======= Inicialização =======
+applyToAll()
